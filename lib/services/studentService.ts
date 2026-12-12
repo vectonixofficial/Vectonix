@@ -46,6 +46,62 @@ export interface StudentSubmission {
     reviewed_at?: string;
 }
 
+export interface EnrichedMilestoneSubmission {
+    id: string;
+    student_project_id: string;
+    application_id: string;
+    milestone_index: number;
+    milestone_title: string;
+    submission_urls?: string[];
+    github_url?: string;
+    demo_url?: string;
+    documentation_url?: string;
+    evidence_url?: string;
+    notes?: string;
+    status: "Submitted" | "Under Review" | "Revision Required" | "Approved";
+    mentor_feedback?: string;
+    marks?: number | null;
+    submitted_at: string;
+    reviewed_at?: string;
+    // Joined student & project context
+    student_name: string;
+    student_email: string;
+    student_phone?: string;
+    domain: string;
+    college_name?: string;
+    project_title: string;
+    assigned_mentor_name?: string;
+    project_github_url?: string;
+    project_demo_url?: string;
+    source: "table" | "project_json";
+}
+
+const STANDARD_MILESTONE_TITLES = [
+    "Milestone 1: Architectural Blueprint, Schema & Foundation Setup",
+    "Milestone 2: Core Engineering, Business Logic & API Development",
+    "Milestone 3: Advanced Integration, Automated Testing & Security Hardening",
+    "Milestone 4: Cloud Deployment, Comprehensive Documentation & Final Presentation"
+];
+
+function normalizeProjectMilestones(rawMilestones: any): { items: any[]; meta: any | null } {
+    const arr = Array.isArray(rawMilestones) ? rawMilestones : [];
+    const meta = arr.find((m: any) => m && m._meta) || null;
+    const clean = arr.filter((m: any) => !m || !m._meta);
+
+    const items = [0, 1, 2, 3].map((idx) => {
+        const existing = clean[idx] || {};
+        return {
+            index: idx + 1,
+            title: existing.title || STANDARD_MILESTONE_TITLES[idx],
+            completed: Boolean(existing.completed),
+            status: existing.status || (idx === 0 ? "In Progress" : "Locked"),
+            ...existing
+        };
+    });
+
+    return { items, meta };
+}
+
 export interface StudentProject {
     id: string;
     application_id: string;
@@ -87,6 +143,12 @@ export interface StudentProject {
         status?: string;
         feedback?: string;
         submissionUrl?: string;
+        githubUrl?: string;
+        demoUrl?: string;
+        notes?: string;
+        marks?: number | null;
+        submittedAt?: string;
+        approvedAt?: string;
         deadline?: string;
     }[];
     mentor_feedback?: string;
@@ -1340,63 +1402,101 @@ export const studentService = {
         milestoneIndex: number;
         milestoneTitle: string;
         submissionUrl: string;
+        githubUrl?: string;
+        demoUrl?: string;
         secondaryUrl?: string;
         notes?: string;
     }): Promise<{ success: boolean; error?: string }> {
         if (!isSupabaseConfigured) return { success: true };
 
         try {
-            // 1. Record submission
-            const submissionRecord = {
+            const nowIso = new Date().toISOString();
+
+            // 1. Record or update submission in student_milestone_submissions
+            const submissionRecord: Record<string, any> = {
                 student_project_id: payload.projectId,
                 application_id: payload.applicationId,
                 milestone_index: payload.milestoneIndex,
                 milestone_title: payload.milestoneTitle,
                 documentation_url: payload.submissionUrl,
+                github_url: payload.githubUrl || null,
+                demo_url: payload.demoUrl || payload.secondaryUrl || null,
                 notes: payload.notes || "",
                 status: "Submitted",
-                submitted_at: new Date().toISOString()
+                submitted_at: nowIso
             };
 
             try {
-                await supabase
+                const { data: existingSub } = await supabase
                     .from("student_milestone_submissions")
-                    .insert(submissionRecord);
+                    .select("id, status")
+                    .eq("application_id", payload.applicationId)
+                    .eq("milestone_index", payload.milestoneIndex)
+                    .order("submitted_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle();
+
+                if (existingSub && existingSub.status !== "Approved") {
+                    const { error: updSubErr } = await supabase
+                        .from("student_milestone_submissions")
+                        .update(submissionRecord)
+                        .eq("id", existingSub.id);
+                    if (updSubErr) {
+                        console.warn("Milestone submission update warning:", updSubErr.message);
+                    }
+                } else {
+                    const { error: insSubErr } = await supabase
+                        .from("student_milestone_submissions")
+                        .insert(submissionRecord);
+                    if (insSubErr) {
+                        console.warn("Milestone submission insert warning:", insSubErr.message);
+                    }
+                }
             } catch (ignore) {
-                // non-blocking if table is being created
+                // non-blocking if table is unavailable
             }
 
             // 2. Update milestone status in student_projects
             const { data: project } = await supabase
                 .from("student_projects")
-                .select("milestones, progress_percent")
+                .select("milestones, progress_percent, current_milestone")
                 .eq("id", payload.projectId)
                 .single();
 
             if (project) {
-                const milestones = project.milestones || [];
-                const updatedMilestones = milestones.map((m: any, idx: number) => {
+                const { items, meta } = normalizeProjectMilestones(project.milestones);
+                const updatedItems = items.map((m: any, idx: number) => {
                     if (idx + 1 === payload.milestoneIndex) {
                         return {
                             ...m,
+                            index: payload.milestoneIndex,
+                            title: payload.milestoneTitle || m.title,
                             completed: false, // Remains under review until mentor explicitly approves
                             status: "Under Review",
                             submissionUrl: payload.submissionUrl,
+                            githubUrl: payload.githubUrl || m.githubUrl || null,
+                            demoUrl: payload.demoUrl || payload.secondaryUrl || m.demoUrl || null,
                             notes: payload.notes || "",
-                            submittedAt: new Date().toISOString()
+                            submittedAt: nowIso
                         };
                     }
                     return m;
                 });
 
-                const completedCount = updatedMilestones.filter((m: any) => m.completed).length;
-                const progressPercent = Math.min(100, Math.round((completedCount / updatedMilestones.length) * 100));
+                const completedCount = updatedItems.filter((m: any) => m.completed || m.status === "Approved").length;
+                const progressPercent = Math.min(100, Math.round((completedCount / updatedItems.length) * 100));
+                const nextCurrentMilestone = Math.max(project.current_milestone || 1, payload.milestoneIndex);
+
+                const finalMilestones = meta
+                    ? [...updatedItems, { ...meta, current_milestone: nextCurrentMilestone }]
+                    : updatedItems;
 
                 const updatePayload: any = {
-                    milestones: updatedMilestones,
+                    milestones: finalMilestones,
                     progress_percent: progressPercent,
+                    current_milestone: nextCurrentMilestone,
                     status: "Under Review",
-                    updated_at: new Date().toISOString()
+                    updated_at: nowIso
                 };
 
                 const { error: updateErr } = await supabase
@@ -1404,11 +1504,20 @@ export const studentService = {
                     .update(updatePayload)
                     .eq("id", payload.projectId);
 
-                if (updateErr && (updateErr.message.includes("student_projects_status_check") || updateErr.message.toLowerCase().includes("check constraint"))) {
-                    await supabase
-                        .from("student_projects")
-                        .update({ ...updatePayload, status: "Needs Review" })
-                        .eq("id", payload.projectId);
+                if (updateErr) {
+                    const msg = (updateErr.message || "").toLowerCase();
+                    if (msg.includes("student_projects_status_check") || msg.includes("check constraint")) {
+                        await supabase
+                            .from("student_projects")
+                            .update({ ...updatePayload, status: "Needs Review" })
+                            .eq("id", payload.projectId);
+                    } else if (msg.includes("current_milestone")) {
+                        const { current_milestone: _omit, ...fallbackPayload } = updatePayload;
+                        await supabase
+                            .from("student_projects")
+                            .update(fallbackPayload)
+                            .eq("id", payload.projectId);
+                    }
                 }
             }
 
@@ -1420,6 +1529,327 @@ export const studentService = {
     },
 
     /**
+     * Fetch all milestone submissions (and allocated student projects) for a cohort batch
+     */
+    async getBatchMilestoneSubmissions(batchId: string = "wi26"): Promise<{
+        submissions: EnrichedMilestoneSubmission[];
+        projects: StudentProject[];
+        applications: DatabaseInternshipApplication[];
+    }> {
+        if (!isSupabaseConfigured) {
+            return { submissions: [], projects: [], applications: [] };
+        }
+
+        try {
+            const [subsRes, projectsRes, apps] = await Promise.all([
+                supabase
+                    .from("student_milestone_submissions")
+                    .select("*")
+                    .order("submitted_at", { ascending: false }),
+                supabase
+                    .from("student_projects")
+                    .select("*")
+                    .eq("batch_id", batchId)
+                    .order("updated_at", { ascending: false }),
+                internshipService.getApplications(batchId)
+            ]);
+
+            const rawProjects = (projectsRes.data || []).map((p: any) => hydrateStudentProject(p) as StudentProject);
+            const appMap = new Map<string, DatabaseInternshipApplication>();
+            apps.forEach((a) => {
+                if (a.application_id) appMap.set(a.application_id.toLowerCase(), a);
+                if (a.application_number) appMap.set(a.application_number.toLowerCase(), a);
+                if (a.id) appMap.set(a.id.toLowerCase(), a);
+            });
+
+            const projectById = new Map<string, StudentProject>();
+            const projectByAppId = new Map<string, StudentProject>();
+            rawProjects.forEach((p) => {
+                projectById.set(p.id, p);
+                if (p.application_id) projectByAppId.set(p.application_id.toLowerCase(), p);
+            });
+
+            const enriched: EnrichedMilestoneSubmission[] = [];
+            const seenKeys = new Set<string>();
+
+            // 1. Primary source: student_milestone_submissions table
+            (subsRes.data || []).forEach((sub: any) => {
+                const appKey = (sub.application_id || "").toLowerCase();
+                const app = appMap.get(appKey);
+                const proj = projectById.get(sub.student_project_id) || projectByAppId.get(appKey);
+
+                // Filter to current batch if project/app belongs to another batch
+                if (proj && proj.batch_id && proj.batch_id !== batchId) return;
+                if (!proj && app && app.batch_id && app.batch_id !== batchId) return;
+
+                seenKeys.add(`${appKey}::${sub.milestone_index}`);
+
+                enriched.push({
+                    id: sub.id,
+                    student_project_id: sub.student_project_id || proj?.id || "",
+                    application_id: sub.application_id,
+                    milestone_index: sub.milestone_index,
+                    milestone_title: sub.milestone_title || STANDARD_MILESTONE_TITLES[sub.milestone_index - 1] || `Milestone ${sub.milestone_index}`,
+                    submission_urls: sub.submission_urls || [],
+                    github_url: sub.github_url || proj?.github_url,
+                    demo_url: sub.demo_url || proj?.project_url,
+                    documentation_url: sub.documentation_url,
+                    evidence_url: sub.evidence_url || proj?.evidence_url,
+                    notes: sub.notes || "",
+                    status: sub.status || "Submitted",
+                    mentor_feedback: sub.mentor_feedback || "",
+                    marks: sub.marks ?? null,
+                    submitted_at: sub.submitted_at,
+                    reviewed_at: sub.reviewed_at,
+                    student_name: app?.full_name || "Enrolled Intern",
+                    student_email: app?.email || "",
+                    student_phone: app?.phone,
+                    domain: normalizeDomain(proj?.domain || app?.domain || "Full Stack Development"),
+                    college_name: app?.college_name,
+                    project_title: proj?.project_title || "Capstone Project",
+                    assigned_mentor_name: proj?.assigned_mentor_name || "Lead Technical Mentor",
+                    project_github_url: proj?.github_url,
+                    project_demo_url: proj?.project_url,
+                    source: "table"
+                });
+            });
+
+            // 2. Fallback/merge source: submissions recorded inside student_projects.milestones JSON
+            rawProjects.forEach((proj) => {
+                const appKey = (proj.application_id || "").toLowerCase();
+                const app = appMap.get(appKey);
+                const { items } = normalizeProjectMilestones(proj.milestones);
+
+                items.forEach((m: any, idx: number) => {
+                    const mIndex = idx + 1;
+                    const key = `${appKey}::${mIndex}`;
+                    if (seenKeys.has(key)) return;
+
+                    const hasSubmission =
+                        Boolean(m.submissionUrl) ||
+                        ["Submitted", "Under Review", "Revision Required", "Approved"].includes(m.status);
+
+                    if (!hasSubmission) return;
+
+                    seenKeys.add(key);
+                    const normalizedStatus: EnrichedMilestoneSubmission["status"] =
+                        m.status === "Approved" || m.completed
+                            ? "Approved"
+                            : m.status === "Revision Required"
+                            ? "Revision Required"
+                            : m.status === "Under Review"
+                            ? "Under Review"
+                            : "Submitted";
+
+                    enriched.push({
+                        id: `proj-${proj.id}-m${mIndex}`,
+                        student_project_id: proj.id,
+                        application_id: proj.application_id,
+                        milestone_index: mIndex,
+                        milestone_title: m.title || STANDARD_MILESTONE_TITLES[idx],
+                        github_url: m.githubUrl || proj.github_url,
+                        demo_url: m.demoUrl || proj.project_url,
+                        documentation_url: m.submissionUrl || proj.documentation_url,
+                        evidence_url: proj.evidence_url,
+                        notes: m.notes || "",
+                        status: normalizedStatus,
+                        mentor_feedback: m.feedback || "",
+                        marks: m.marks ?? null,
+                        submitted_at: m.submittedAt || proj.start_date || new Date().toISOString(),
+                        reviewed_at: m.approvedAt,
+                        student_name: app?.full_name || "Enrolled Intern",
+                        student_email: app?.email || "",
+                        student_phone: app?.phone,
+                        domain: normalizeDomain(proj.domain || app?.domain || "Full Stack Development"),
+                        college_name: app?.college_name,
+                        project_title: proj.project_title,
+                        assigned_mentor_name: proj.assigned_mentor_name || "Lead Technical Mentor",
+                        project_github_url: proj.github_url,
+                        project_demo_url: proj.project_url,
+                        source: "project_json"
+                    });
+                });
+            });
+
+            enriched.sort(
+                (a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime()
+            );
+
+            return { submissions: enriched, projects: rawProjects, applications: apps };
+        } catch (err) {
+            console.error("Failed to fetch batch milestone submissions:", err);
+            return { submissions: [], projects: [], applications: [] };
+        }
+    },
+
+    /**
+     * Review / evaluate a student's milestone submission (Approve, Under Review, or Revision Required)
+     */
+    async reviewMilestoneSubmission(payload: {
+        submissionId?: string;
+        projectId: string;
+        applicationId: string;
+        milestoneIndex: number;
+        milestoneTitle?: string;
+        status: "Approved" | "Under Review" | "Revision Required";
+        feedback?: string;
+        marks?: number | null;
+        documentationUrl?: string;
+    }): Promise<{ success: boolean; error?: string }> {
+        if (!isSupabaseConfigured) return { success: true };
+
+        try {
+            const nowIso = new Date().toISOString();
+            const isApproved = payload.status === "Approved";
+
+            // 1. Update student_milestone_submissions table (or create row if it only came from project JSON)
+            try {
+                if (payload.submissionId && !payload.submissionId.startsWith("proj-")) {
+                    await supabase
+                        .from("student_milestone_submissions")
+                        .update({
+                            status: payload.status,
+                            mentor_feedback: payload.feedback ?? "",
+                            marks: payload.marks ?? null,
+                            reviewed_at: nowIso
+                        })
+                        .eq("id", payload.submissionId);
+                } else {
+                    const { data: existingRows } = await supabase
+                        .from("student_milestone_submissions")
+                        .select("id")
+                        .eq("application_id", payload.applicationId)
+                        .eq("milestone_index", payload.milestoneIndex);
+
+                    if (existingRows && existingRows.length > 0) {
+                        await supabase
+                            .from("student_milestone_submissions")
+                            .update({
+                                status: payload.status,
+                                mentor_feedback: payload.feedback ?? "",
+                                marks: payload.marks ?? null,
+                                reviewed_at: nowIso
+                            })
+                            .eq("application_id", payload.applicationId)
+                            .eq("milestone_index", payload.milestoneIndex);
+                    } else if (payload.documentationUrl) {
+                        await supabase.from("student_milestone_submissions").insert({
+                            student_project_id: payload.projectId,
+                            application_id: payload.applicationId,
+                            milestone_index: payload.milestoneIndex,
+                            milestone_title:
+                                payload.milestoneTitle ||
+                                STANDARD_MILESTONE_TITLES[payload.milestoneIndex - 1] ||
+                                `Milestone ${payload.milestoneIndex}`,
+                            documentation_url: payload.documentationUrl,
+                            status: payload.status,
+                            mentor_feedback: payload.feedback ?? "",
+                            marks: payload.marks ?? null,
+                            submitted_at: nowIso,
+                            reviewed_at: nowIso
+                        });
+                    }
+                }
+            } catch (ignore) {
+                // non-blocking
+            }
+
+            // 2. Sync student_projects.milestones JSON and progress
+            if (payload.projectId) {
+                const { data: project } = await supabase
+                    .from("student_projects")
+                    .select("milestones, progress_percent, current_milestone")
+                    .eq("id", payload.projectId)
+                    .single();
+
+                if (project) {
+                    const { items, meta } = normalizeProjectMilestones(project.milestones);
+                    const updatedItems = items.map((m: any, idx: number) => {
+                        if (idx + 1 === payload.milestoneIndex) {
+                            return {
+                                ...m,
+                                completed: isApproved,
+                                status: payload.status,
+                                feedback:
+                                    payload.feedback ||
+                                    (isApproved ? "Approved by Technical Mentor" : m.feedback || ""),
+                                marks: payload.marks ?? m.marks ?? null,
+                                approvedAt: isApproved ? nowIso : m.approvedAt,
+                                reviewedAt: nowIso
+                            };
+                        }
+                        if (isApproved && idx === payload.milestoneIndex && m.status === "Locked") {
+                            return {
+                                ...m,
+                                status: "In Progress"
+                            };
+                        }
+                        return m;
+                    });
+
+                    const completedCount = updatedItems.filter((m: any) => m.completed || m.status === "Approved").length;
+                    const progressPercent = Math.min(100, Math.round((completedCount / updatedItems.length) * 100));
+                    const nextMilestone = isApproved
+                        ? Math.max(project.current_milestone || 1, Math.min(4, payload.milestoneIndex + 1))
+                        : project.current_milestone || payload.milestoneIndex;
+
+                    const finalMilestones = meta
+                        ? [...updatedItems, { ...meta, current_milestone: nextMilestone }]
+                        : updatedItems;
+
+                    const targetStatus =
+                        progressPercent === 100
+                            ? "Completed"
+                            : payload.status === "Revision Required"
+                            ? "Revision Required"
+                            : payload.status === "Under Review"
+                            ? "Under Review"
+                            : "In Progress";
+
+                    const updateObj: any = {
+                        milestones: finalMilestones,
+                        progress_percent: progressPercent,
+                        current_milestone: nextMilestone,
+                        status: targetStatus,
+                        updated_at: nowIso
+                    };
+
+                    const { error: projErr } = await supabase
+                        .from("student_projects")
+                        .update(updateObj)
+                        .eq("id", payload.projectId);
+
+                    if (projErr) {
+                        const msg = (projErr.message || "").toLowerCase();
+                        if (msg.includes("student_projects_status_check") || msg.includes("check constraint")) {
+                            const legacyStatus =
+                                progressPercent === 100
+                                    ? "Completed"
+                                    : payload.status === "Under Review" || payload.status === "Revision Required"
+                                    ? "Needs Review"
+                                    : "In Development";
+                            await supabase
+                                .from("student_projects")
+                                .update({ ...updateObj, status: legacyStatus })
+                                .eq("id", payload.projectId);
+                        } else if (msg.includes("current_milestone")) {
+                            const { current_milestone: _omit, ...fallbackObj } = updateObj;
+                            await supabase
+                                .from("student_projects")
+                                .update(fallbackObj)
+                                .eq("id", payload.projectId);
+                        }
+                    }
+                }
+            }
+
+            return { success: true };
+        } catch (e: any) {
+            return { success: false, error: e.message || "Failed to review milestone" };
+        }
+    },
+
+    /**
      * Mentor/Admin explicitly approves a milestone (Unlocks next milestone)
      */
     async approveMilestone(payload: {
@@ -1427,63 +1857,16 @@ export const studentService = {
         applicationId: string;
         milestoneIndex: number;
         feedback?: string;
+        marks?: number | null;
     }): Promise<{ success: boolean; error?: string }> {
-        if (!isSupabaseConfigured) return { success: true };
-        try {
-            const { data: project } = await supabase
-                .from("student_projects")
-                .select("milestones, progress_percent")
-                .eq("id", payload.projectId)
-                .single();
-
-            if (project) {
-                const milestones = project.milestones || [];
-                const updatedMilestones = milestones.map((m: any, idx: number) => {
-                    if (idx + 1 === payload.milestoneIndex) {
-                        return {
-                            ...m,
-                            completed: true,
-                            status: "Approved",
-                            feedback: payload.feedback || "Approved by Technical Mentor",
-                            approvedAt: new Date().toISOString()
-                        };
-                    }
-                    return m;
-                });
-
-                const completedCount = updatedMilestones.filter((m: any) => m.completed).length;
-                const progressPercent = Math.min(100, Math.round((completedCount / updatedMilestones.length) * 100));
-                const nextMilestone = Math.min(4, payload.milestoneIndex + 1);
-
-                const targetStatus = progressPercent === 100 ? "Completed" : "In Progress";
-                const { error: approveErr } = await supabase
-                    .from("student_projects")
-                    .update({
-                        milestones: updatedMilestones,
-                        progress_percent: progressPercent,
-                        current_milestone: nextMilestone,
-                        status: targetStatus,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq("id", payload.projectId);
-
-                if (approveErr && (approveErr.message.includes("student_projects_status_check") || approveErr.message.toLowerCase().includes("check constraint"))) {
-                    await supabase
-                        .from("student_projects")
-                        .update({
-                            milestones: updatedMilestones,
-                            progress_percent: progressPercent,
-                            current_milestone: nextMilestone,
-                            status: progressPercent === 100 ? "Completed" : "In Development",
-                            updated_at: new Date().toISOString()
-                        })
-                        .eq("id", payload.projectId);
-                }
-            }
-            return { success: true };
-        } catch (e: any) {
-            return { success: false, error: e.message };
-        }
+        return this.reviewMilestoneSubmission({
+            projectId: payload.projectId,
+            applicationId: payload.applicationId,
+            milestoneIndex: payload.milestoneIndex,
+            status: "Approved",
+            feedback: payload.feedback || "Approved by Technical Mentor",
+            marks: payload.marks ?? null
+        });
     },
 
     /**

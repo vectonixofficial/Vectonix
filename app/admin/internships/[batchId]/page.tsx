@@ -39,7 +39,8 @@ import {
     Plus,
     Send,
     BarChart3,
-    Edit3
+    Edit3,
+    Target
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/Button";
@@ -735,6 +736,15 @@ export default function AdminInternshipsBatchPage() {
                     >
                         <CheckSquare className="h-3.5 w-3.5 text-indigo-600" />
                         <span>Assignments</span>
+                    </Link>
+
+                    {/* Milestone Submissions Shortcut */}
+                    <Link
+                        href={`/admin/internships/${batchId}/milestones`}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 shadow-sm transition-colors"
+                    >
+                        <Target className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Milestones</span>
                     </Link>
 
                     {/* Email Manager Shortcut */}

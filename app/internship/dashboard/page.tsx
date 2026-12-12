@@ -193,6 +193,8 @@ export function StudentDashboardContent() {
         title: string;
     } | null>(null);
     const [milestoneSubmitUrl, setMilestoneSubmitUrl] = useState("");
+    const [milestoneGithubUrl, setMilestoneGithubUrl] = useState("");
+    const [milestoneDemoUrl, setMilestoneDemoUrl] = useState("");
     const [milestoneSubmitNotes, setMilestoneSubmitNotes] = useState("");
     const [isSubmittingMilestone, setIsSubmittingMilestone] = useState(false);
 
@@ -670,6 +672,8 @@ export function StudentDashboardContent() {
             alert(`[SIMULATION] Milestone ${selectedMilestoneForSubmit.index} submitted for mentor review in simulation mode!`);
             setSelectedMilestoneForSubmit(null);
             setMilestoneSubmitUrl("");
+            setMilestoneGithubUrl("");
+            setMilestoneDemoUrl("");
             setMilestoneSubmitNotes("");
             return;
         }
@@ -681,6 +685,8 @@ export function StudentDashboardContent() {
                 milestoneIndex: selectedMilestoneForSubmit.index,
                 milestoneTitle: selectedMilestoneForSubmit.title,
                 submissionUrl: milestoneSubmitUrl.trim(),
+                githubUrl: milestoneGithubUrl.trim() || undefined,
+                demoUrl: milestoneDemoUrl.trim() || undefined,
                 notes: milestoneSubmitNotes.trim()
             });
 
@@ -688,6 +694,8 @@ export function StudentDashboardContent() {
                 alert(`Milestone ${selectedMilestoneForSubmit.index} submitted for mentor review!`);
                 setSelectedMilestoneForSubmit(null);
                 setMilestoneSubmitUrl("");
+                setMilestoneGithubUrl("");
+                setMilestoneDemoUrl("");
                 setMilestoneSubmitNotes("");
                 const refreshedProj = await studentService.getStudentProject(appId, student.domain);
                 setProject(refreshedProj);
@@ -811,10 +819,24 @@ export function StudentDashboardContent() {
         }
     };
 
+    const todayIstStr = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split("T")[0];
+    const highestOpenScheduleMilestone =
+        [...MILESTONES_SCHEDULE].reverse().find((m) => todayIstStr >= m.submissionOpenDate)?.index || 1;
+    const displayCurrentMilestone = !sim?.isSimulation
+        ? Math.min(4, Math.max(project?.current_milestone || 1, highestOpenScheduleMilestone))
+        : project?.current_milestone || 1;
+
     const activeMilestone = MILESTONES_SCHEDULE.find((m) => {
         const existing = project?.milestones?.[m.index - 1];
+        const isDone = existing?.completed || existing?.status === "Approved";
+        if (!sim?.isSimulation && todayIstStr >= m.submissionOpenDate) {
+            return !isDone && existing?.status !== "Under Review" && existing?.status !== "Submitted";
+        }
+        return !isDone;
+    }) || MILESTONES_SCHEDULE.find((m) => {
+        const existing = project?.milestones?.[m.index - 1];
         return !(existing?.completed || existing?.status === "Approved");
-    }) || MILESTONES_SCHEDULE[0];
+    }) || MILESTONES_SCHEDULE[MILESTONES_SCHEDULE.length - 1];
 
     return (
         <div className="min-h-screen bg-slate-50 flex flex-col pt-20">
@@ -1883,7 +1905,7 @@ export function StudentDashboardContent() {
                                                     </span>
                                                 </div>
                                                 <div className="font-bold text-indigo-700 bg-indigo-100/60 px-3 py-1 rounded-full text-[11px]">
-                                                    Active Sprint: Milestone {project.current_milestone || 1} of 4
+                                                    Active Sprint: Milestone {displayCurrentMilestone} of 4
                                                 </div>
                                             </div>
 
@@ -1920,20 +1942,17 @@ export function StudentDashboardContent() {
                                                 const isUnderReview = existingMilestone?.status === "Under Review" || existingMilestone?.status === "Submitted";
                                                 const isRevisionRequired = existingMilestone?.status === "Revision Required";
 
-                                                const todayStr = new Date().toISOString().split("T")[0];
-                                                const isWindowOpen = todayStr >= m.submissionOpenDate;
+                                                const isWindowOpen = todayIstStr >= m.submissionOpenDate;
+                                                const isUnlocked = !sim?.isSimulation
+                                                    ? (m.index === 1 || isPrevApproved || isWindowOpen || isMilestoneApproved || isUnderReview || isRevisionRequired || existingMilestone?.status === "In Progress")
+                                                    : (isPrevApproved || isMilestoneApproved || isUnderReview || isRevisionRequired || existingMilestone?.status === "In Progress");
 
                                                 let statusLabel = "Locked";
                                                 let statusClass = "bg-slate-100 text-slate-500 border border-slate-200";
                                                 let canSubmit = false;
                                                 let statusMessage = "";
 
-                                                if (!isPrevApproved) {
-                                                    statusLabel = "Locked";
-                                                    statusClass = "bg-slate-100 text-slate-500 border border-slate-200";
-                                                    statusMessage = `Locked until Milestone ${m.index - 1} is approved by mentor.`;
-                                                    canSubmit = false;
-                                                } else if (isMilestoneApproved) {
+                                                if (isMilestoneApproved) {
                                                     statusLabel = "Approved";
                                                     statusClass = "bg-emerald-100 text-emerald-800 border border-emerald-300";
                                                     statusMessage = "Milestone evaluated and approved by mentor.";
@@ -1948,6 +1967,11 @@ export function StudentDashboardContent() {
                                                     statusClass = "bg-rose-100 text-rose-800 border border-rose-300";
                                                     statusMessage = "Mentor requested revisions before approval.";
                                                     canSubmit = true;
+                                                } else if (!isUnlocked) {
+                                                    statusLabel = "Locked";
+                                                    statusClass = "bg-slate-100 text-slate-500 border border-slate-200";
+                                                    statusMessage = `Locked until Milestone ${m.index - 1} is approved or ${m.submissionOpenDate}.`;
+                                                    canSubmit = false;
                                                 } else if (!isWindowOpen) {
                                                     statusLabel = "In Progress";
                                                     statusClass = "bg-amber-100 text-amber-800 border border-amber-300";
@@ -1966,7 +1990,7 @@ export function StudentDashboardContent() {
                                                         className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${
                                                             isMilestoneApproved
                                                                 ? "bg-emerald-50/20 border-emerald-200"
-                                                                : !isPrevApproved
+                                                                : !isUnlocked
                                                                 ? "bg-slate-50/60 border-slate-200 opacity-80"
                                                                 : "bg-white border-slate-200 shadow-sm"
                                                         }`}
@@ -1982,7 +2006,7 @@ export function StudentDashboardContent() {
                                                             </div>
 
                                                             <h4 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-                                                                {!isPrevApproved && <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />}
+                                                                {!isUnlocked && <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />}
                                                                 {existingMilestone?.title || project.template?.milestone_descriptions?.[m.index - 1]?.title || m.title}
                                                             </h4>
 
@@ -2031,7 +2055,7 @@ export function StudentDashboardContent() {
                                                                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                                                                     Approved
                                                                 </span>
-                                                            ) : !isPrevApproved ? (
+                                                            ) : !isUnlocked ? (
                                                                 <Button disabled size="sm" className="text-xs bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed">
                                                                     <Lock className="h-3 w-3 mr-1" />
                                                                     Locked
@@ -2043,12 +2067,16 @@ export function StudentDashboardContent() {
                                                             ) : (
                                                                 <Button
                                                                     size="sm"
-                                                                    onClick={() =>
+                                                                    onClick={() => {
+                                                                        setMilestoneSubmitUrl(existingMilestone?.submissionUrl || "");
+                                                                        setMilestoneGithubUrl(existingMilestone?.githubUrl || project.github_url || "");
+                                                                        setMilestoneDemoUrl(existingMilestone?.demoUrl || project.project_url || "");
+                                                                        setMilestoneSubmitNotes(existingMilestone?.notes || "");
                                                                         setSelectedMilestoneForSubmit({
                                                                             index: m.index,
-                                                                            title: m.title
-                                                                        })
-                                                                    }
+                                                                            title: existingMilestone?.title || project.template?.milestone_descriptions?.[m.index - 1]?.title || m.title
+                                                                        });
+                                                                    }}
                                                                     className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3 py-1.5"
                                                                 >
                                                                     {isUnderReview ? "Update Deliverable" : isRevisionRequired ? "Resubmit Work" : "Submit Deliverable"}
@@ -3341,13 +3369,40 @@ export function StudentDashboardContent() {
                                         className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
                                     />
                                     <p className="text-[11px] text-slate-400 mt-1">
-                                        Ensure sharing permissions are set to "Anyone with the link can view".
+                                        Ensure sharing permissions are set to &quot;Anyone with the link can view&quot;.
                                     </p>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                                            GitHub Repo URL (Optional)
+                                        </label>
+                                        <input
+                                            type="url"
+                                            placeholder="https://github.com/..."
+                                            value={milestoneGithubUrl}
+                                            onChange={(e) => setMilestoneGithubUrl(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                                            Live Demo / Video URL (Optional)
+                                        </label>
+                                        <input
+                                            type="url"
+                                            placeholder="https://your-demo.vercel.app"
+                                            value={milestoneDemoUrl}
+                                            onChange={(e) => setMilestoneDemoUrl(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                        />
+                                    </div>
                                 </div>
 
                                 <div>
                                     <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                                        Submission Summary & Notes
+                                        Submission Summary &amp; Notes
                                     </label>
                                     <textarea
                                         rows={3}

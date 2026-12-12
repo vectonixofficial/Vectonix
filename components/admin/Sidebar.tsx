@@ -43,7 +43,7 @@ export const internshipSubLinks: SubNavItem[] = [
     { name: "Student Simulation Center", href: "/admin/internships/wi26/simulation", icon: PlaySquare },
     { name: "Project Bank", href: "/admin/internships/wi26/projects", icon: FolderKanban },
     { name: "Project Allocations", href: "/admin/internships/wi26/allocations", icon: Layers },
-    { name: "Milestones & Workspace", href: "/admin/internships/wi26#milestones", icon: Target },
+    { name: "Milestones & Submissions", href: "/admin/internships/wi26/milestones", icon: Target },
     { name: "Quizzes & Assessments", href: "/admin/internships/wi26#quizzes", icon: CheckSquare },
     { name: "Quiz Results & Analytics", href: "/admin/internships/wi26#quiz-analytics", icon: BarChart3 },
     { name: "Weekly Review Meetings", href: "/admin/internships/wi26#reviews", icon: Video },
