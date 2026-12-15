@@ -180,6 +180,8 @@ export const wi26CertificateService = {
                 existingCertificate =
                     allCerts.find(
                         (c) =>
+                            c.type !== "offer_letter" &&
+                            !c.certificateId.includes("OFF") &&
                             (c.batchId?.toLowerCase() === batchId.toLowerCase() ||
                                 c.certificateId.toUpperCase().includes("WI26")) &&
                             c.studentName.trim().toLowerCase() === nameLower
@@ -195,7 +197,7 @@ export const wi26CertificateService = {
             }
 
             const startDate = proj?.start_date || "2026-11-25";
-            const endDate = "2026-12-25";
+            const endDate = proj?.deadline || "2026-12-25";
             const durationLabel = computeDurationLabel(startDate, endDate);
 
             return {
@@ -245,6 +247,11 @@ export const wi26CertificateService = {
         row: Wi26StudentCertificateRow,
         options: {
             issueDate?: string;
+            startDate?: string;
+            endDate?: string;
+            durationLabel?: string;
+            studentName?: string;
+            domain?: string;
             regenerate?: boolean;
             batchId?: string;
         } = {}
@@ -260,6 +267,13 @@ export const wi26CertificateService = {
 
         const batchId = options.batchId || "wi26";
         const issueDate = options.issueDate || getTodayIstDate();
+        const resolvedStartDate = options.startDate || row.startDate;
+        const resolvedEndDate = options.endDate || row.endDate;
+        const resolvedDuration =
+            options.durationLabel || computeDurationLabel(resolvedStartDate, resolvedEndDate);
+        const resolvedName = options.studentName || row.studentName;
+        const resolvedDomain = options.domain || row.domain;
+
         const existing =
             row.existingCertificate || (await certificatesService.getByCode(row.studentId));
 
@@ -278,12 +292,12 @@ export const wi26CertificateService = {
                 studentEmail: row.email,
                 batchId,
                 internshipProgram: "Vectonix Winter Internship 2026",
-                durationLabel: row.durationLabel,
-                studentName: row.studentName,
+                durationLabel: resolvedDuration,
+                studentName: resolvedName,
                 collegeName: row.collegeName,
-                domain: row.domain,
-                startDate: row.startDate,
-                endDate: row.endDate,
+                domain: resolvedDomain,
+                startDate: resolvedStartDate,
+                endDate: resolvedEndDate,
                 issueDate,
                 verificationStatus: "verified",
                 verificationToken: existing.verificationToken || generateVerificationToken(),
@@ -308,15 +322,15 @@ export const wi26CertificateService = {
             studentEmail: row.email,
             batchId,
             internshipProgram: "Vectonix Winter Internship 2026",
-            durationLabel: row.durationLabel,
+            durationLabel: resolvedDuration,
             verificationToken,
             certificateFileLocation: `/verify/${certificateId}`,
             generatedAt: nowIso,
-            studentName: row.studentName,
+            studentName: resolvedName,
             collegeName: row.collegeName,
-            domain: row.domain,
-            startDate: row.startDate,
-            endDate: row.endDate,
+            domain: resolvedDomain,
+            startDate: resolvedStartDate,
+            endDate: resolvedEndDate,
             issueDate,
             signatureImage: "",
             verificationStatus: "verified",

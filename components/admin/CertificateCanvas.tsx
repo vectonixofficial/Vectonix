@@ -444,8 +444,9 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                     <div style={{ background: "#ffffff", padding: 6, borderRadius: 8, display: "inline-block", border: "1px solid #cbd5e1" }}>
                                         <QROverlay id={data.certificateId} size={110} renderResolution={384} border={false} />
                                     </div>
-                                    <p style={{ margin: "6px 0 0", fontSize: 10, fontWeight: 700, color: "#1e3a8a" }}>VERIFY ONLINE</p>
-                                    <p style={{ margin: "1px 0 0", fontSize: 9, color: "#64748b" }}>vectonix.in/verify</p>
+                                    <p style={{ margin: "6px 0 0", fontSize: 10, fontWeight: 600, color: "#1e3a8a" }}>
+                                        verify through: <strong style={{ fontWeight: 700 }}>vectonix.in/verify</strong>
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -623,10 +624,13 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                         boxSizing: "border-box"
                                     }}
                                 >
-                                    {/* Bottom-Left: QR Box + Intern ID + Email ID + Certificate ID / Issue Date */}
+                                    {/* Bottom-Left: QR Box + Verify Text + Intern ID + Email ID + Certificate ID / Issue Date */}
                                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-                                        <div style={{ marginLeft: 32, marginBottom: 14 }}>
+                                        <div style={{ marginLeft: 32, marginBottom: 12, display: "flex", flexDirection: "column", alignItems: "center" }}>
                                             <QROverlay id={data.certificateId} size={136} renderResolution={512} border={true} />
+                                            <div style={{ marginTop: 6, fontSize: 11, fontWeight: 600, color: "#1e3a8a", letterSpacing: "0.1px", textAlign: "center" }}>
+                                                verify through: <strong style={{ fontWeight: 700 }}>vectonix.in/verify</strong>
+                                            </div>
                                         </div>
 
                                         <div style={{ fontSize: 14.5, lineHeight: 1.55, color: "#111827", fontWeight: 700 }}>

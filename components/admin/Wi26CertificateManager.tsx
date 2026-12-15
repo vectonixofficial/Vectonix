@@ -21,7 +21,8 @@ import {
     Check,
     X,
     ExternalLink,
-    RotateCcw
+    RotateCcw,
+    Edit2
 } from "lucide-react";
 import CertificateCanvas, {
     CertificateCanvasRef,
@@ -34,7 +35,7 @@ import {
     getTodayIstDate
 } from "@/lib/services/wi26CertificateService";
 import { certificatesService } from "@/lib/services/certificatesService";
-import { Certificate } from "@/lib/certificates";
+import { Certificate, computeDurationLabel } from "@/lib/certificates";
 
 function rowToCanvasData(
     row: Wi26StudentCertificateRow,
@@ -98,6 +99,17 @@ export default function Wi26CertificateManager({
     // Preview Modal
     const [previewModalRow, setPreviewModalRow] = useState<Wi26StudentCertificateRow | null>(null);
     const previewCanvasRef = useRef<CertificateCanvasRef>(null);
+
+    // Individual Custom Edit / Issue Modal
+    const [editModalRow, setEditModalRow] = useState<Wi26StudentCertificateRow | null>(null);
+    const [editForm, setEditForm] = useState({
+        studentName: "",
+        domain: "",
+        startDate: "",
+        endDate: "",
+        durationLabel: "",
+        issueDate: ""
+    });
 
     // Offscreen renderer for bulk PDF / ZIP generation
     const [offscreenData, setOffscreenData] = useState<CertificateData | null>(null);
@@ -778,6 +790,30 @@ export default function Wi26CertificateManager({
                                                     >
                                                         <Eye className="h-3.5 w-3.5" />
                                                     </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!row.isEligible || actionBusy}
+                                                        onClick={() => {
+                                                            const activeCert = row.existingCertificate;
+                                                            const sDate = activeCert?.startDate || row.startDate;
+                                                            const eDate = activeCert?.endDate || row.endDate;
+                                                            setEditForm({
+                                                                studentName: activeCert?.studentName || row.studentName,
+                                                                domain: activeCert?.domain || row.domain,
+                                                                startDate: sDate,
+                                                                endDate: eDate,
+                                                                durationLabel:
+                                                                    activeCert?.durationLabel ||
+                                                                    computeDurationLabel(sDate, eDate),
+                                                                issueDate: activeCert?.issueDate || issueDate
+                                                            });
+                                                            setEditModalRow(row);
+                                                        }}
+                                                        className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer disabled:cursor-not-allowed"
+                                                        title="Customize Dates / Duration & Issue"
+                                                    >
+                                                        <Edit2 className="h-3.5 w-3.5" />
+                                                    </button>
 
                                                     {!cert ? (
                                                         <button
@@ -837,6 +873,174 @@ export default function Wi26CertificateManager({
                     </table>
                 </div>
             </div>
+
+            {/* Individual Custom Details & Issue Modal */}
+            <AnimatePresence>
+                {editModalRow && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+                        <motion.div
+                            initial={{ opacity: 0, scale: 0.96 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.96 }}
+                            className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4"
+                        >
+                            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+                                <div>
+                                    <h3 className="text-base font-bold text-slate-900">
+                                        {editModalRow.existingCertificate
+                                            ? "Edit & Regenerate Certificate"
+                                            : "Customize & Issue Certificate"}
+                                    </h3>
+                                    <p className="text-xs text-slate-500 mt-0.5">
+                                        {editModalRow.studentId} • {editModalRow.email}
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => setEditModalRow(null)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-600"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+
+                            <form
+                                onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    setActionBusy(true);
+                                    try {
+                                        const res = await wi26CertificateService.issueForStudent(editModalRow, {
+                                            studentName: editForm.studentName.trim(),
+                                            domain: editForm.domain.trim(),
+                                            startDate: editForm.startDate,
+                                            endDate: editForm.endDate,
+                                            durationLabel: editForm.durationLabel.trim(),
+                                            issueDate: editForm.issueDate,
+                                            regenerate: !!editModalRow.existingCertificate
+                                        });
+                                        showToast(
+                                            res.action === "regenerated"
+                                                ? `Updated ${res.certificate.certificateId} for ${editForm.studentName}!`
+                                                : `Issued ${res.certificate.certificateId} for ${editForm.studentName}!`
+                                        );
+                                        setEditModalRow(null);
+                                        await loadOverview();
+                                        onCertificatesChanged?.();
+                                    } catch (err: any) {
+                                        showToast(`Error: ${err.message}`, "error");
+                                    } finally {
+                                        setActionBusy(false);
+                                    }
+                                }}
+                                className="space-y-3.5 text-xs"
+                            >
+                                <div>
+                                    <label className="block font-semibold text-slate-700 mb-1">Student Name</label>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={editForm.studentName}
+                                        onChange={(e) => setEditForm({ ...editForm, studentName: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block font-semibold text-slate-700 mb-1">Internship Domain</label>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={editForm.domain}
+                                        onChange={(e) => setEditForm({ ...editForm, domain: e.target.value })}
+                                        className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Start Date</label>
+                                        <input
+                                            type="date"
+                                            required
+                                            value={editForm.startDate}
+                                            onChange={(e) => {
+                                                const newStart = e.target.value;
+                                                setEditForm((prev) => ({
+                                                    ...prev,
+                                                    startDate: newStart,
+                                                    durationLabel: computeDurationLabel(newStart, prev.endDate)
+                                                }));
+                                            }}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">End Date</label>
+                                        <input
+                                            type="date"
+                                            required
+                                            value={editForm.endDate}
+                                            onChange={(e) => {
+                                                const newEnd = e.target.value;
+                                                setEditForm((prev) => ({
+                                                    ...prev,
+                                                    endDate: newEnd,
+                                                    durationLabel: computeDurationLabel(prev.startDate, newEnd)
+                                                }));
+                                            }}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Duration Label</label>
+                                        <input
+                                            type="text"
+                                            required
+                                            placeholder="e.g. 1-week or 4-week"
+                                            value={editForm.durationLabel}
+                                            onChange={(e) => setEditForm({ ...editForm, durationLabel: e.target.value })}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Issue Date</label>
+                                        <input
+                                            type="date"
+                                            required
+                                            value={editForm.issueDate}
+                                            onChange={(e) => setEditForm({ ...editForm, issueDate: e.target.value })}
+                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-indigo-500 focus:outline-none"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditModalRow(null)}
+                                        className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50 cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={actionBusy}
+                                        className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-sm cursor-pointer"
+                                    >
+                                        {actionBusy
+                                            ? "Saving..."
+                                            : editModalRow.existingCertificate
+                                            ? "Update & Regenerate"
+                                            : "Save & Issue Certificate"}
+                                    </button>
+                                </div>
+                            </form>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
 
             {/* Bulk Confirmation Summary Modal */}
             <AnimatePresence>

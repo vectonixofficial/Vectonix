@@ -40,6 +40,7 @@ export function computeDurationLabel(
     const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
     if (diffDays <= 0) return "4-week";
     if (diffDays >= 27 && diffDays <= 32) return "4-week";
+    if (diffDays >= 6 && diffDays <= 8) return "1-week";
     if (diffDays >= 14) {
         const weeks = Math.round(diffDays / 7);
         return `${weeks}-week`;
