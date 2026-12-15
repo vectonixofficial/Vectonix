@@ -16,9 +16,12 @@ import {
     RefreshCw,
     ArrowRight,
     AlertCircle,
-    Info
+    Info,
+    Building2,
+    Clock,
+    Award
 } from "lucide-react";
-import { getCertificates, Certificate, DEFAULT_CERTIFICATES } from "@/lib/certificates";
+import { getCertificates, Certificate, computeDurationLabel } from "@/lib/certificates";
 import Image from "next/image";
 import Link from "next/link";
 import jsQR from "jsqr";
@@ -28,40 +31,6 @@ function formatDate(iso: string) {
     const d = new Date(iso + "T00:00:00");
     return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
-
-const MOCK_CERTIFICATES: Certificate[] = [
-    {
-        certificateId: "VTX2024-001",
-        studentName: "Rahman S",
-        collegeName: "Adhiyamaan College of Engineering",
-        domain: "Full Stack Web Development",
-        startDate: "2024-05-01",
-        endDate: "2024-06-01",
-        issueDate: "2024-06-05",
-        verificationStatus: "verified",
-    },
-    {
-        certificateId: "VTX2024-002",
-        studentName: "Priya Sharma",
-        collegeName: "Anna University",
-        domain: "Data Science & AI",
-        startDate: "2024-05-15",
-        endDate: "2024-06-15",
-        issueDate: "2024-06-18",
-        verificationStatus: "verified",
-    },
-    {
-        certificateId: "VTX2024-003",
-        studentName: "Vikram R",
-        collegeName: "PSG College of Technology",
-        domain: "UI/UX Design",
-        startDate: "2024-04-01",
-        endDate: "2024-05-01",
-        issueDate: "2024-05-05",
-        verificationStatus: "revoked",
-    },
-    ...(DEFAULT_CERTIFICATES as Certificate[])
-];
 
 export default function VerifyPortalPage() {
     // Search filter inputs
@@ -99,7 +68,7 @@ export default function VerifyPortalPage() {
     // Load certificates (on demand or on search)
     const loadCertificatesDatabase = async (): Promise<Certificate[]> => {
         if (allCerts) return allCerts;
-        
+
         setIsLoading(true);
         try {
             const data = await getCertificates();
@@ -108,11 +77,11 @@ export default function VerifyPortalPage() {
             setIsLoading(false);
             return data;
         } catch (error) {
-            console.warn("Could not query Firebase collection, using fallback sample data:", error);
-            setAllCerts(MOCK_CERTIFICATES);
+            console.error("Failed to query certificate database:", error);
             setIsFallbackMode(true);
             setIsLoading(false);
-            return MOCK_CERTIFICATES;
+            showToast("Unable to connect to the certificate registry right now.", "error");
+            return [];
         }
     };
 
@@ -130,8 +99,11 @@ export default function VerifyPortalPage() {
         const certs = await loadCertificatesDatabase();
 
         const filtered = certs.filter(cert => {
-            if (filters.certificateId && !cert.certificateId.toLowerCase().includes(filters.certificateId.trim().toLowerCase())) {
-                return false;
+            if (filters.certificateId) {
+                const q = filters.certificateId.trim().toLowerCase();
+                const matchId = cert.certificateId.toLowerCase().includes(q);
+                const matchStudentId = (cert.studentId || "").toLowerCase().includes(q);
+                if (!matchId && !matchStudentId) return false;
             }
             if (filters.studentName && !cert.studentName.toLowerCase().includes(filters.studentName.trim().toLowerCase())) {
                 return false;
@@ -207,17 +179,22 @@ export default function VerifyPortalPage() {
                     const code = jsQR(imageData.data, imageData.width, imageData.height);
                     if (code) {
                         let codeText = code.data.trim();
-                        // Extract certificateId from URL if present
+                        // Extract certificateId from URL if present (/verify/<id> or ?code=<id>)
                         if (codeText.includes("/verify/")) {
                             const parts = codeText.split("/verify/");
                             codeText = parts[parts.length - 1].split("?")[0].trim();
+                        } else if (codeText.includes("code=")) {
+                            try {
+                                const url = new URL(codeText);
+                                codeText = url.searchParams.get("code") || codeText;
+                            } catch {}
                         }
-                        
+
                         setFilters(prev => ({ ...prev, certificateId: codeText }));
-                        setQrSuccess(`Successfully scanned certificate: ${codeText}`);
+                        setQrSuccess(`Successfully decoded: ${codeText}`);
                         showToast(`QR Code Decoded: ${codeText}`, "success");
-                        
-                        // Automatically trigger search with this code
+
+                        // Validate against backend database API
                         triggerSearchWithCode(codeText);
                     } else {
                         setQrError("Could not detect any QR code. Make sure the QR code is centered and clear.");
@@ -235,19 +212,63 @@ export default function VerifyPortalPage() {
 
     const triggerSearchWithCode = async (codeText: string) => {
         setIsLoading(true);
-        const certs = await loadCertificatesDatabase();
-        const filtered = certs.filter(c => c.certificateId.toLowerCase() === codeText.toLowerCase());
-        setSearchResults(filtered);
-        setHasSearched(true);
-        setIsLoading(false);
-        if (filtered.length > 0) {
-            setSelectedCert(filtered[0]);
-            showToast("Certificate successfully verified via QR code!", "success");
-        } else {
+        try {
+            const res = await fetch(`/api/certificates/verify?code=${encodeURIComponent(codeText)}`, {
+                cache: "no-store"
+            });
+            const payload = await res.json().catch(() => null);
+            setHasSearched(true);
+            setIsLoading(false);
+
+            if (payload && payload.certificate && payload.status !== "NOT_FOUND") {
+                const verifiedCert: Certificate = {
+                    certificateId: payload.certificate.certificateId,
+                    studentId: payload.certificate.studentId || undefined,
+                    studentName: payload.certificate.studentName,
+                    collegeName: payload.certificate.collegeName || "",
+                    internshipProgram: payload.certificate.internshipProgram,
+                    domain: payload.certificate.domain,
+                    durationLabel: payload.certificate.durationLabel,
+                    startDate: payload.certificate.startDate,
+                    endDate: payload.certificate.endDate,
+                    issueDate: payload.certificate.issueDate,
+                    verificationStatus: payload.certificate.verificationStatus,
+                    type: payload.certificate.type
+                };
+                setSearchResults([verifiedCert]);
+                setSelectedCert(verifiedCert);
+                showToast(
+                    payload.status === "REVOKED"
+                        ? "Certificate found — STATUS: REVOKED"
+                        : "Certificate verified against database!",
+                    payload.status === "REVOKED" ? "error" : "success"
+                );
+            } else {
+                setSearchResults([]);
+                setSelectedCert(null);
+                showToast(`Scanned ID ${codeText} was not found in records.`, "error");
+            }
+        } catch {
+            setSearchResults([]);
             setSelectedCert(null);
-            showToast(`Scanned ID ${codeText} was not found in records.`, "error");
+            setHasSearched(true);
+            setIsLoading(false);
+            showToast("Failed to verify certificate against backend.", "error");
         }
     };
+
+    // Support direct ?code= or ?id= query parameters on /verify by validating via backend DB
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const params = new URLSearchParams(window.location.search);
+        const queryCode = params.get("code") || params.get("id");
+        if (queryCode && queryCode.trim()) {
+            const trimmed = queryCode.trim();
+            setFilters((prev) => ({ ...prev, certificateId: trimmed }));
+            triggerSearchWithCode(trimmed);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Listen to global paste event (Ctrl+V)
     useEffect(() => {
@@ -695,11 +716,11 @@ export default function VerifyPortalPage() {
                                             >
                                                 <Shield className="h-3.5 w-3.5" />
                                                 {selectedCert.verificationStatus === "verified"
-                                                    ? "VERIFIED CERTIFICATE"
-                                                    : "REVOKED CERTIFICATE"}
+                                                    ? "VALID • VERIFIED CERTIFICATE"
+                                                    : "REVOKED • CERTIFICATE REVOKED"}
                                             </div>
                                             <p className="text-slate-500 text-[11px] leading-relaxed">
-                                                This certificate credential has been officially registered and validated by Vectonix Technologies
+                                                This certificate credential has been officially validated by VECTONIX PRIVATE LIMITED
                                             </p>
                                         </div>
 
@@ -716,6 +737,17 @@ export default function VerifyPortalPage() {
                                                     mono: true,
                                                     color: "text-indigo-600 font-bold",
                                                 },
+                                                ...(selectedCert.studentId
+                                                    ? [
+                                                          {
+                                                              icon: Hash,
+                                                              label: "Student ID",
+                                                              value: selectedCert.studentId,
+                                                              mono: true,
+                                                              color: "text-slate-800 font-semibold",
+                                                          }
+                                                      ]
+                                                    : []),
                                                 {
                                                     icon: User,
                                                     label: "Student Name",
@@ -724,35 +756,55 @@ export default function VerifyPortalPage() {
                                                     color: "text-slate-900 font-semibold text-base",
                                                 },
                                                 {
-                                                    icon: GraduationCap,
-                                                    label: "College / University",
-                                                    value: selectedCert.collegeName,
+                                                    icon: Award,
+                                                    label: "Internship Program",
+                                                    value:
+                                                        selectedCert.internshipProgram ||
+                                                        (selectedCert.batchId === "wi26" || selectedCert.certificateId.includes("WI26")
+                                                            ? "Vectonix Winter Internship 2026"
+                                                            : "Vectonix Internship Program"),
                                                     mono: false,
-                                                    color: "text-slate-700 text-sm",
+                                                    color: "text-slate-800 font-medium text-sm",
                                                 },
                                                 {
                                                     icon: BookOpen,
-                                                    label: "Domain",
+                                                    label: "Internship Domain",
                                                     value: selectedCert.domain,
                                                     mono: false,
-                                                    color: "text-indigo-600 text-sm",
+                                                    color: "text-indigo-600 text-sm font-semibold",
                                                 },
                                                 {
-                                                    icon: Calendar,
+                                                    icon: Clock,
                                                     label: "Internship Duration",
-                                                    value: `${formatDate(selectedCert.startDate)} — ${formatDate(
-                                                        selectedCert.endDate
-                                                    )}`,
+                                                    value: `${computeDurationLabel(selectedCert.startDate, selectedCert.endDate, selectedCert.durationLabel)} (${formatDate(selectedCert.startDate)} — ${formatDate(selectedCert.endDate)})`,
                                                     mono: false,
                                                     color: "text-slate-700 text-xs sm:text-sm",
                                                 },
                                                 {
                                                     icon: Calendar,
-                                                    label: "Issue Date",
+                                                    label: "Certificate Issue Date",
                                                     value: formatDate(selectedCert.issueDate),
                                                     mono: false,
-                                                    color: "text-slate-500 text-xs",
+                                                    color: "text-slate-600 text-xs",
                                                 },
+                                                {
+                                                    icon: Building2,
+                                                    label: "Issuing Organization",
+                                                    value: "VECTONIX PRIVATE LIMITED",
+                                                    mono: false,
+                                                    color: "text-slate-900 font-bold text-xs",
+                                                },
+                                                ...(selectedCert.collegeName
+                                                    ? [
+                                                          {
+                                                              icon: GraduationCap,
+                                                              label: "College / University",
+                                                              value: selectedCert.collegeName,
+                                                              mono: false,
+                                                              color: "text-slate-700 text-sm",
+                                                          }
+                                                      ]
+                                                    : []),
                                             ].map((item) => {
                                                 const Icon = item.icon;
                                                 return (

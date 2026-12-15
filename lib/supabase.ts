@@ -19,6 +19,14 @@ export type VerificationStatus = "verified" | "revoked";
 export interface DatabaseCertificate {
     id: string;
     certificate_id: string;
+    student_id?: string | null;
+    student_email?: string | null;
+    batch_id?: string | null;
+    internship_program?: string | null;
+    duration_label?: string | null;
+    verification_token?: string | null;
+    certificate_file_location?: string | null;
+    generated_at?: string | null;
     student_name: string;
     college_name: string;
     domain: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
@@ -70,6 +70,9 @@ import { normalizeDomain } from "@/lib/project-bank";
 import { useSimulation, SimulationProvider } from "@/lib/simulation/simulationContext";
 import { SCENARIO_PRESETS, SIMULATION_DOMAINS, SimulationConfig } from "@/lib/simulation/syntheticData";
 import { useAuth } from "@/lib/context/AuthContext";
+import { certificatesService } from "@/lib/services/certificatesService";
+import { Certificate } from "@/lib/certificates";
+import CertificateCanvas, { CertificateCanvasRef } from "@/components/admin/CertificateCanvas";
 
 const MILESTONES_SCHEDULE = [
     {
@@ -216,6 +219,8 @@ export function StudentDashboardContent() {
     // Quizzes & Assessments State
     const [quizzes, setQuizzes] = useState<DomainQuiz[]>([]);
     const [quizResults, setQuizResults] = useState<Record<string, any>>({});
+    const [issuedCertificate, setIssuedCertificate] = useState<Certificate | null>(null);
+    const studentCertCanvasRef = useRef<CertificateCanvasRef>(null);
     const [activeQuiz, setActiveQuiz] = useState<DomainQuiz | null>(null);
     const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
     const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -300,18 +305,20 @@ export function StudentDashboardContent() {
             const domain = active.domain || "Full Stack Development";
 
             try {
-                const [annList, asgList, projData, revList, resList, tickList] = await Promise.all([
+                const [annList, asgList, projData, revList, resList, tickList, certRecord] = await Promise.all([
                     studentService.getAnnouncements("wi26", domain),
                     studentService.getAssignments("wi26", domain, appId),
                     studentService.getStudentProject(appId, domain),
                     studentService.getWeeklyReviews("wi26"),
                     studentService.getLearningResources("wi26", domain),
-                    studentService.getSupportTickets(appId)
+                    studentService.getSupportTickets(appId),
+                    certificatesService.getByCode(appId).catch(() => null)
                 ]);
 
                 setAnnouncements(annList);
                 setAssignments(asgList);
                 setProject(projData);
+                setIssuedCertificate(certRecord);
                 if (projData) {
                     setGithubRepoUrl(projData.github_url || "");
                     setLiveDemoUrl(projData.project_url || "");
@@ -3215,18 +3222,66 @@ export function StudentDashboardContent() {
                                     </div>
 
                                     <div className="pt-2">
-                                        {progressPercent >= 75 &&
-                                        (project ? project.progress_percent >= 75 || project.status === "Approved" || project.status === "Completed" : false) ? (
-                                            <Link
-                                                href={`/verify/${student.application_id || student.application_number}`}
-                                                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
-                                            >
-                                                <Award className="h-4 w-4" />
-                                                <span>View Certificate Record</span>
-                                            </Link>
+                                        {issuedCertificate && issuedCertificate.verificationStatus === "verified" ? (
+                                            <div className="space-y-4">
+                                                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                                                    <div className="font-bold">Official Certificate Issued!</div>
+                                                    <div className="font-mono text-indigo-700 font-bold mt-1">
+                                                        {issuedCertificate.certificateId}
+                                                    </div>
+                                                </div>
+                                                <div className="flex flex-wrap items-center justify-center gap-3">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => studentCertCanvasRef.current?.downloadPDF()}
+                                                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm cursor-pointer"
+                                                    >
+                                                        <Download className="h-4 w-4" />
+                                                        <span>Download Certificate PDF</span>
+                                                    </button>
+                                                    <Link
+                                                        href={`/verify/${issuedCertificate.certificateId}`}
+                                                        target="_blank"
+                                                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                                                    >
+                                                        <Award className="h-4 w-4" />
+                                                        <span>Verify Online</span>
+                                                    </Link>
+                                                </div>
+                                                <div style={{ position: "fixed", left: "-99999px", top: 0 }} aria-hidden="true">
+                                                    <CertificateCanvas
+                                                        ref={studentCertCanvasRef}
+                                                        data={{
+                                                            studentName: issuedCertificate.studentName,
+                                                            collegeName: issuedCertificate.collegeName,
+                                                            domain: issuedCertificate.domain,
+                                                            startDate: issuedCertificate.startDate,
+                                                            endDate: issuedCertificate.endDate,
+                                                            issueDate: issuedCertificate.issueDate,
+                                                            certificateId: issuedCertificate.certificateId,
+                                                            studentId: issuedCertificate.studentId || student.application_id || student.application_number,
+                                                            studentEmail: issuedCertificate.studentEmail || student.email,
+                                                            internshipProgram: issuedCertificate.internshipProgram || "Vectonix Winter Internship 2026",
+                                                            durationLabel: issuedCertificate.durationLabel,
+                                                            signatureImage: issuedCertificate.signatureImage,
+                                                            type: "completion"
+                                                        }}
+                                                        scale={1}
+                                                    />
+                                                </div>
+                                            </div>
+                                        ) : issuedCertificate && issuedCertificate.verificationStatus === "revoked" ? (
+                                            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                                                Certificate {issuedCertificate.certificateId} has been revoked. Contact support for details.
+                                            </div>
+                                        ) : progressPercent >= 75 &&
+                                          (project ? project.progress_percent >= 75 || project.status === "Approved" || project.status === "Completed" : false) ? (
+                                            <p className="text-xs text-emerald-700 font-semibold">
+                                                You have met the project &amp; quiz eligibility criteria. Your official certificate will appear here as soon as the admin issues it.
+                                            </p>
                                         ) : (
                                             <Button disabled className="text-xs cursor-not-allowed">
-                                                Download Certificate (Available upon completion)
+                                                Download Certificate (Available upon completion &amp; issuance)
                                             </Button>
                                         )}
                                     </div>

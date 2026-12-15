@@ -3,6 +3,14 @@ import { certificatesService } from "@/lib/services/certificatesService";
 export interface Certificate {
     id?: string;
     certificateId: string;
+    studentId?: string;
+    studentEmail?: string;
+    batchId?: string;
+    internshipProgram?: string;
+    durationLabel?: string;
+    verificationToken?: string;
+    certificateFileLocation?: string;
+    generatedAt?: string;
     studentName: string;
     collegeName: string;
     domain: string;
@@ -15,6 +23,28 @@ export interface Certificate {
     designation?: string;
     stipend?: string;
     createdAt?: any;
+}
+
+export function computeDurationLabel(
+    startDate?: string,
+    endDate?: string,
+    explicitLabel?: string
+): string {
+    if (explicitLabel && explicitLabel.trim()) return explicitLabel.trim();
+    if (!startDate || !endDate) return "4-week";
+
+    const start = new Date(startDate.trim() + "T00:00:00");
+    const end = new Date(endDate.trim() + "T00:00:00");
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return "4-week";
+
+    const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 0) return "4-week";
+    if (diffDays >= 27 && diffDays <= 32) return "4-week";
+    if (diffDays >= 14) {
+        const weeks = Math.round(diffDays / 7);
+        return `${weeks}-week`;
+    }
+    return `${diffDays}-day`;
 }
 
 export async function generateCertificateId(type: "completion" | "offer_letter" = "completion"): Promise<string> {
