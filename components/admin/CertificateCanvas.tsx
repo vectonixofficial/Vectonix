@@ -156,6 +156,42 @@ async function waitForContainerReady(el: HTMLElement): Promise<void> {
     }
 }
 
+async function captureElementToCanvas(
+    node: HTMLElement,
+    width: number,
+    height: number,
+    canvasScale: number
+): Promise<HTMLCanvasElement> {
+    await waitForContainerReady(node);
+    const html2canvas = (await import("html2canvas")).default;
+
+    // Neutralize Tailwind Preflight's `img { display: block }` on html2canvas's
+    // internal FontMetrics 1x1 baseline probe so text baselines do not shift downward.
+    const metricsFixStyle = document.createElement("style");
+    metricsFixStyle.setAttribute("data-h2c-metrics-fix", "true");
+    metricsFixStyle.textContent =
+        'body > div[style*="visibility: hidden"] > img { display: inline !important; vertical-align: baseline !important; }';
+    document.head.appendChild(metricsFixStyle);
+
+    const prevTransform = node.style.transform;
+    node.style.transform = "scale(1)";
+
+    try {
+        return await html2canvas(node, {
+            scale: canvasScale,
+            useCORS: true,
+            allowTaint: true,
+            backgroundColor: "#ffffff",
+            logging: false,
+            width,
+            height
+        });
+    } finally {
+        node.style.transform = prevTransform;
+        metricsFixStyle.remove();
+    }
+}
+
 const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateData; scale?: number }>(
     ({ data, scale = 1 }, ref) => {
         const divRef = useRef<HTMLDivElement>(null);
@@ -165,43 +201,22 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
 
         const capturePdf = async () => {
             if (!divRef.current) throw new Error("Certificate canvas is not mounted.");
-            await waitForContainerReady(divRef.current);
-
-            const html2canvas = (await import("html2canvas")).default;
             const { jsPDF } = await import("jspdf");
+            const canvas = await captureElementToCanvas(divRef.current, W, H, isOffer ? 2 : 2.5);
 
-            // Capture unscaled element cleanly so scale prop never shrinks PDF resolution
-            const node = divRef.current;
-            const prevTransform = node.style.transform;
-            node.style.transform = "scale(1)";
+            const pdf = new jsPDF({
+                orientation: isOffer ? "portrait" : "landscape",
+                unit: "mm",
+                format: "a4"
+            });
 
-            try {
-                const canvas = await html2canvas(node, {
-                    scale: isOffer ? 2 : 2.5,
-                    useCORS: true,
-                    allowTaint: true,
-                    backgroundColor: "#ffffff",
-                    logging: false,
-                    width: W,
-                    height: H
-                });
-
-                const pdf = new jsPDF({
-                    orientation: isOffer ? "portrait" : "landscape",
-                    unit: "mm",
-                    format: "a4"
-                });
-
-                if (isOffer) {
-                    pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", 0, 0, 210, 297);
-                } else {
-                    pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", 0, 0, 297, 210);
-                }
-
-                return pdf;
-            } finally {
-                node.style.transform = prevTransform;
+            if (isOffer) {
+                pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", 0, 0, 210, 297);
+            } else {
+                pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", 0, 0, 297, 210);
             }
+
+            return pdf;
         };
 
         useImperativeHandle(ref, () => ({
@@ -218,24 +233,8 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
             },
             async getDataURL() {
                 if (!divRef.current) return "";
-                await waitForContainerReady(divRef.current);
-                const html2canvas = (await import("html2canvas")).default;
-                const node = divRef.current;
-                const prevTransform = node.style.transform;
-                node.style.transform = "scale(1)";
-                try {
-                    const c = await html2canvas(node, {
-                        scale: 2,
-                        useCORS: true,
-                        allowTaint: true,
-                        backgroundColor: "#ffffff",
-                        width: W,
-                        height: H
-                    });
-                    return c.toDataURL("image/png");
-                } finally {
-                    node.style.transform = prevTransform;
-                }
+                const c = await captureElementToCanvas(divRef.current, W, H, 2);
+                return c.toDataURL("image/png");
             }
         }));
 
@@ -512,26 +511,33 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                     </div>
 
                                     {/* Top-Right: Vectonix Internships Logo */}
-                                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", justifyContent: "center" }}>
-                                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                                        <img
-                                            src="/cert-vectonix-logo.png"
-                                            alt="Vectonix Internships"
-                                            crossOrigin="anonymous"
-                                            style={{ width: 175, height: "auto", display: "block", objectFit: "contain" }}
-                                        />
-                                        <span
-                                            style={{
-                                                color: "#143967",
-                                                fontSize: 15,
-                                                fontWeight: 700,
-                                                letterSpacing: "0.7px",
-                                                marginTop: 4,
-                                                paddingRight: 2
-                                            }}
-                                        >
-                                            INTERNSHIPS
-                                        </span>
+                                    <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
+                                        <div style={{ position: "relative", width: 186, height: 47, flexShrink: 0 }}>
+                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                            <img
+                                                src="/cert-vectonix-logo.png"
+                                                alt="Vectonix Internships"
+                                                crossOrigin="anonymous"
+                                                style={{ width: 186, height: "auto", display: "block", objectFit: "contain" }}
+                                            />
+                                            <div
+                                                style={{
+                                                    position: "absolute",
+                                                    top: 34,
+                                                    right: 0,
+                                                    width: 101,
+                                                    textAlign: "center",
+                                                    color: "#143967",
+                                                    fontSize: 12,
+                                                    fontWeight: 700,
+                                                    letterSpacing: "1.1px",
+                                                    lineHeight: 1.1,
+                                                    whiteSpace: "nowrap"
+                                                }}
+                                            >
+                                                INTERNSHIPS
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -554,7 +560,7 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                         This is to certify that
                                     </p>
 
-                                    {/* Intern Name */}
+                                    {/* Intern Name (tight ~0.5mm clearance above horizontal rule) */}
                                     <div
                                         style={{
                                             margin: "0 auto",
@@ -562,7 +568,7 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                             fontSize: nameFontSize,
                                             fontWeight: 500,
                                             color: "#0F2243",
-                                            lineHeight: 1.18,
+                                            lineHeight: 1.02,
                                             letterSpacing: "0.3px",
                                             padding: "0 12px"
                                         }}
@@ -577,7 +583,7 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                             maxWidth: "85%",
                                             height: 1.5,
                                             backgroundColor: "#202020",
-                                            margin: "10px auto 24px auto"
+                                            margin: "3px auto 24px auto"
                                         }}
                                     />
 
