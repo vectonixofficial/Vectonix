@@ -472,16 +472,49 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                     display: "flex",
                                     flexDirection: "column",
                                     justifyContent: "space-between",
-                                    backgroundColor: "#ffffff"
+                                    backgroundColor: "#ffffff",
+                                    position: "relative",
+                                    overflow: "hidden"
                                 }}
                             >
+                                {/* Centered Vectonix Logo Watermark (behind all text) */}
+                                <div
+                                    style={{
+                                        position: "absolute",
+                                        inset: 0,
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        paddingTop: 18,
+                                        pointerEvents: "none",
+                                        zIndex: 0
+                                    }}
+                                    aria-hidden="true"
+                                >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        src="/cert-watermark.png"
+                                        alt=""
+                                        crossOrigin="anonymous"
+                                        style={{
+                                            width: 580,
+                                            height: "auto",
+                                            display: "block",
+                                            objectFit: "contain",
+                                            opacity: 0.085
+                                        }}
+                                    />
+                                </div>
+
                                 {/* 1. Top Header Bar */}
                                 <div
                                     style={{
                                         display: "grid",
                                         gridTemplateColumns: "1fr 1.2fr 1fr",
                                         alignItems: "center",
-                                        width: "100%"
+                                        width: "100%",
+                                        position: "relative",
+                                        zIndex: 1
                                     }}
                                 >
                                     {/* Top-Left: Original Vectonix Logo */}
@@ -542,7 +575,7 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                 </div>
 
                                 {/* 2. Center Body Content */}
-                                <div style={{ textAlign: "center", padding: "6px 24px 0 24px" }}>
+                                <div style={{ textAlign: "center", padding: "6px 24px 0 24px", position: "relative", zIndex: 1 }}>
                                     <h1
                                         style={{
                                             margin: "0 0 24px 0",
@@ -627,7 +660,9 @@ const CertificateCanvas = forwardRef<CertificateCanvasRef, { data: CertificateDa
                                         alignItems: "flex-end",
                                         padding: "0 18px 4px 18px",
                                         width: "100%",
-                                        boxSizing: "border-box"
+                                        boxSizing: "border-box",
+                                        position: "relative",
+                                        zIndex: 1
                                     }}
                                 >
                                     {/* Bottom-Left: QR Box + Verify Text + Intern ID + Email ID + Certificate ID / Issue Date */}
